@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import {
   Home, BookOpen, Clock, User, Settings, Info, Search, ChevronLeft, ChevronRight,
-  Check, X, Bell, Type, Users, Lock, ZoomIn, Activity,
+  Check, X, Bell, Type, Users, Lock, ZoomIn, Activity, List, Award, Plus,
+  Smartphone, Tablet as TabletIcon, Monitor,
 } from "lucide-react";
 
 /* ------------------------------------------------------------------ */
@@ -76,6 +77,8 @@ const CSS = `
 const toDate = (iso) => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); };
 const toIso = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 const TODAY = toIso(new Date());
+const DAY_FULL = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
+const SIZE_LABEL = { standard: "Standard", large: "Large", xl: "Extra large" };
 const addDays = (iso, n) => { const d = toDate(iso); d.setDate(d.getDate() + n); return toIso(d); };
 const fmt = (iso, opts = { weekday: "short", month: "short", day: "numeric" }) => toDate(iso).toLocaleDateString("en-US", opts);
 const fmtTime = (t) => { const [h, m] = t.split(":").map(Number); return new Date(2026, 0, 1, h, m).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); };
@@ -188,7 +191,7 @@ const TL_STEPS = [
   { title: "Automatic Thought Pattern", q: "Which pattern matches your automatic thought?", ex: "Personalization, Jumping to Conclusions" },
 ];
 
-const blankGoal = () => ({ name: "", S: "", M: "", A: "", R: "", T: "" });
+const blankGoal = () => ({ name: "", S: "", M: "", A: "", R: "", Rvals: [], T: "" });
 const blank = (type) =>
   type === "values" ? { selected: {}, other: {} }
   : type === "smart" ? { goal: 0, goals: [blankGoal(), blankGoal(), blankGoal()] }
@@ -211,10 +214,10 @@ const OTHER_PATIENTS = [
 ];
 
 const NOTES = {
-  home: { tag: "Finding 3", title: "Patient dashboard", points: ["Week calendar marks days with saved work.", "In progress sits above Completed, so the next action is the first thing patients see."] },
+  home: { tag: "Finding 3", title: "Patient dashboard", points: ["Week calendar marks days with saved work.", "Prototype 2: a Start here card shows the first exercise, and a reminder card makes reminders easy to find."] },
   workbook: { tag: "Client priority", title: "Workbook", points: ["Exercises keep the original workbook order, which Dr. Steel confirmed reflects priority."] },
   values: { tag: "Findings 2 and 3", title: "Home Practice 1", points: ["One of the ten workbook categories per step.", "The instruction says more than one value can be checked.", "Autosave plus a manual Save button."] },
-  smart: { tag: "Finding 2", title: "Home Practice 3", points: ["Workbook questions stay, with a plain language line for Attainable and Relevant.", "The workbook examples stay, with one more added example (walking).", "The R step pulls in values from Home Practice 1."] },
+  smart: { tag: "Finding 2", title: "Home Practice 3", points: ["Workbook questions stay, with a plain language line for Attainable and Relevant.", "The workbook examples stay, with one more added example (walking).", "The R step lets patients select values from Home Practice 1 (Prototype 2: chips now toggle instead of adding duplicate text)."] },
   thought: { tag: "Finding 1", title: "Home Practice 6", points: ["The Feelings Wheel sits inside step 3, with a magnifier to enlarge it.", "Thought patterns are listed inside step 4."] },
   history: { tag: "Finding 3", title: "History", points: ["Past entries filtered by worksheet and grouped by date."] },
   profile: { tag: "Client requirement", title: "Profile", points: ["Tells patients who can see their entries."] },
@@ -232,15 +235,19 @@ const summary = (e) => {
 /* ------------------------------------------------------------------ */
 /* Shared pieces                                                       */
 /* ------------------------------------------------------------------ */
-function TopBar({ title, sub, onBack, right }) {
+function TopBar({ title, sub, onBack, backLabel, right }) {
   return (
-    <div className="bg-white lb px-2 flex items-center gap-1" style={{ minHeight: 60, background: "var(--card)" }}>
-      {onBack ? <button className="icon-btn" onClick={onBack} aria-label="Back"><ChevronLeft size={26} /></button> : <span className="w-3" />}
+    <div className="lb px-2 flex items-center gap-1" style={{ minHeight: 60, background: "var(--card)" }}>
+      {onBack
+        ? backLabel
+          ? <button className="btn btn-t btn-sm flex-none" style={{ paddingLeft: 4, paddingRight: 8 }} onClick={onBack}><ChevronLeft size={22} />{backLabel}</button>
+          : <button className="icon-btn" onClick={onBack} aria-label="Back"><ChevronLeft size={26} /></button>
+        : <span className="w-3" />}
       <div className="flex-1 min-w-0">
         {sub && <p className="text-xs muted">{sub}</p>}
         <h1 className="font-bold text-lg leading-tight truncate">{title}</h1>
       </div>
-      {right}
+      <div className="flex items-center flex-none">{right}</div>
     </div>
   );
 }
@@ -283,9 +290,9 @@ function Status({ status }) {
 /* ------------------------------------------------------------------ */
 /* Patient: Dashboard (lo-fi 1)                                        */
 /* ------------------------------------------------------------------ */
-function Dashboard({ entries, openEntry, openSettings, go }) {
+function Dashboard({ entries, openEntry, openWorksheet, openSettings, go, settings }) {
   const [sel, setSel] = useState(TODAY);
-  const wk = Math.floor((toDate(sel) - toDate(WEEK_START)) / (7 * 864e5));
+  const wk = Math.floor(Math.round((toDate(sel) - toDate(WEEK_START)) / 864e5) / 7);
   const start = addDays(WEEK_START, wk * 7);
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   const datesOf = (e) => e.dates || [e.updated];
@@ -293,6 +300,9 @@ function Dashboard({ entries, openEntry, openSettings, go }) {
   const dayEntries = entries.filter((e) => datesOf(e).includes(sel));
   const inProg = entries.filter((e) => e.status === "in_progress");
   const done = entries.filter((e) => e.status === "completed").sort((a, b) => b.updated.localeCompare(a.updated));
+  const doneTypes = new Set(done.map((e) => e.type));
+  const practices = WORKBOOK.filter((w) => w.type);
+  const next = practices.find((w) => !entries.some((e) => e.type === w.type));
 
   return (
     <>
@@ -324,9 +334,10 @@ function Dashboard({ entries, openEntry, openSettings, go }) {
           </div>
 
           <div className="lt mt-3 pt-2">
+            <p className="text-xs muted text-center">Tap a day to see your records</p>
             <div className="flex items-center justify-between">
               <button className="icon-btn" onClick={() => setSel(addDays(sel, -1))} aria-label="Previous day"><ChevronLeft size={20} /></button>
-              <span className="font-bold">{fmt(sel, { weekday: "long", month: "long", day: "numeric" })}</span>
+              <span className="font-bold">Records on {fmt(sel, { month: "long", day: "numeric" })}</span>
               <button className="icon-btn" onClick={() => setSel(addDays(sel, 1))} aria-label="Next day"><ChevronRight size={20} /></button>
             </div>
             {dayEntries.length === 0
@@ -345,12 +356,16 @@ function Dashboard({ entries, openEntry, openSettings, go }) {
 
         <section aria-labelledby="ip">
           <h2 id="ip" className="font-bold text-lg mb-3">In progress</h2>
-          {inProg.length === 0 && (
-            <div className="card rounded-2xl p-4">
-              <p className="muted">You haven't started an exercise yet.</p>
-              <button className="btn btn-p w-full mt-3" onClick={() => go("workbook")}>Open Workbook</button>
+          {inProg.length === 0 && next && (
+            <div className="card rounded-2xl p-4" style={{ border: "2px solid var(--primary)" }}>
+              <span className="pill sage pc">Start here</span>
+              <p className="text-sm muted mt-3">Home Practice {next.hp}</p>
+              <p className="font-bold text-lg">{next.title}</p>
+              <p className="muted text-sm mt-1">{next.desc}</p>
+              <button className="btn btn-p w-full mt-3" onClick={() => openWorksheet(next.type)}>Start Home Practice {next.hp}</button>
             </div>
           )}
+          {inProg.length === 0 && !next && <p className="muted">Nothing in progress. Open the Workbook to start a new entry.</p>}
           <div className="flex flex-col gap-3">
             {inProg.map((e) => {
               const m = TYPE_META[e.type];
@@ -366,7 +381,25 @@ function Dashboard({ entries, openEntry, openSettings, go }) {
                 </div>
               );
             })}
+            {inProg.length > 0 && next && (
+              <div className="card rounded-2xl p-4 flex items-center gap-3">
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm muted">Up next</span>
+                  <span className="block font-bold">Home Practice {next.hp}: {next.title}</span>
+                </span>
+                <button className="btn btn-o btn-sm" onClick={() => openWorksheet(next.type)}>Start</button>
+              </div>
+            )}
           </div>
+        </section>
+
+        <section className="card rounded-2xl p-4 flex items-center gap-3" aria-label="Weekly reminder">
+          <span className="w-10 h-10 rounded-full sage pc flex items-center justify-center flex-none"><Bell size={20} aria-hidden="true" /></span>
+          <span className="flex-1 min-w-0">
+            <span className="block font-bold">Weekly reminder</span>
+            <span className="block text-sm muted">{settings.reminder ? `Every ${DAY_FULL[settings.day]} at ${fmtTime(settings.time)}` : "Off"}</span>
+          </span>
+          <button className="btn btn-o btn-sm" onClick={openSettings}>Change</button>
         </section>
 
         <section aria-labelledby="cp">
@@ -385,6 +418,28 @@ function Dashboard({ entries, openEntry, openSettings, go }) {
               ))}
             </div>
           )}
+        </section>
+
+        <section className="card rounded-2xl p-4" aria-label="Your progress">
+          <div className="flex items-baseline justify-between">
+            <h2 className="font-bold text-lg">Your progress</h2>
+            <span className="text-sm muted">{doneTypes.size} of {practices.length} completed</span>
+          </div>
+          <div className="grid grid-cols-3 gap-2 mt-3">
+            {practices.map((w) => {
+              const ok = doneTypes.has(w.type);
+              return (
+                <div key={w.hp} className={`rounded-xl p-3 flex flex-col items-center gap-1 text-center ${ok ? "sage" : "ref"}`}>
+                  <span className="w-10 h-10 rounded-full flex items-center justify-center" style={{ background: ok ? "var(--primary)" : "var(--card)", color: ok ? "#fff" : "var(--muted)" }}>
+                    {ok ? <Award size={20} aria-hidden="true" /> : <Lock size={16} aria-hidden="true" />}
+                  </span>
+                  <span className="text-xs font-bold">HP {w.hp}</span>
+                  <span className="text-xs muted leading-tight">{w.title}</span>
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-xs muted mt-3 text-center">Earn a badge for each practice you complete.</p>
         </section>
       </div>
     </>
@@ -456,7 +511,7 @@ function HistoryScreen({ entries, openEntry }) {
   );
 }
 
-function ProfileScreen() {
+function ProfileScreen({ go, settings }) {
   return (
     <>
       <TopBar title="Profile" />
@@ -465,7 +520,19 @@ function ProfileScreen() {
           <p className="font-bold text-lg">Maria L.</p>
           <p className="muted">Week 3 of your CARES program</p>
           <p className="mt-3"><span className="muted">Therapist</span><br />Dr. Steel's care team</p>
-          <p className="mt-3"><span className="muted">Next session</span><br />Thursday, December 3</p>
+          <p className="mt-3"><span className="muted">Next session</span><br />Thursday, December 10</p>
+        </div>
+        <div className="card rounded-2xl">
+          <button onClick={() => go("settings")} className="w-full flex items-center gap-3 px-4 py-4 text-left lb">
+            <Bell size={20} aria-hidden="true" />
+            <span className="flex-1"><span className="block font-bold">Reminders</span><span className="block text-sm muted">{settings.reminder ? `Every ${DAY_FULL[settings.day]} at ${fmtTime(settings.time)}` : "Off"}</span></span>
+            <ChevronRight size={20} className="muted" aria-hidden="true" />
+          </button>
+          <button onClick={() => go("settings")} className="w-full flex items-center gap-3 px-4 py-4 text-left">
+            <Type size={20} aria-hidden="true" />
+            <span className="flex-1"><span className="block font-bold">Text size and contrast</span><span className="block text-sm muted">{SIZE_LABEL[settings.textSize]}{settings.contrast ? ", high contrast" : ""}</span></span>
+            <ChevronRight size={20} className="muted" aria-hidden="true" />
+          </button>
         </div>
         <div className="ref rounded-2xl p-4 flex gap-3">
           <Users size={20} className="flex-none mt-0.5" aria-hidden="true" />
@@ -521,8 +588,9 @@ function SettingsScreen({ settings, setSettings, back }) {
 /*   row 1: Previous | Next                                            */
 /*   row 2: Autosaved | step nav | Save                                */
 /* ------------------------------------------------------------------ */
-function Sheet({ type, labels, square, filled, step, onStep, onBack, onFinish, onSave, save, children }) {
+function Sheet({ type, labels, square, filled, step, onStep, onBack, onFinish, onSave, save, children, wide, sections, onSection }) {
   const [info, setInfo] = useState(false);
+  const [menu, setMenu] = useState(false);
   const ref = useRef(null);
   const navRef = useRef(null);
   const meta = TYPE_META[type];
@@ -532,35 +600,72 @@ function Sheet({ type, labels, square, filled, step, onStep, onBack, onFinish, o
     const btn = navRef.current && navRef.current.children[step];
     if (btn && navRef.current) navRef.current.scrollLeft = btn.offsetLeft - navRef.current.clientWidth / 2 + btn.clientWidth / 2;
   }, [step]);
+
+  const pick = (t) => { setMenu(false); if (t !== type) onSection(t); };
+  const statusText = (s) => s.type === type ? "You are here" : s.status === "completed" ? "Completed" : s.status === "in_progress" ? "In progress" : "Not started";
+  const sectionList = (
+    <div className="flex flex-col gap-2">
+      {sections.map((s) => {
+        const here = s.type === type;
+        return (
+          <button key={s.type} onClick={() => pick(s.type)} aria-current={here ? "page" : undefined} className={`option ${here ? "on" : ""}`}>
+            <span className="w-9 h-9 rounded-full flex items-center justify-center font-bold flex-none" style={{ background: here ? "var(--primary)" : "var(--sage)", color: here ? "#fff" : "var(--primary)" }}>{s.hp}</span>
+            <span className="flex-1 min-w-0"><span className="block font-bold">{s.title}</span><span className="block text-xs muted">{statusText(s)}</span></span>
+          </button>
+        );
+      })}
+      <p className="text-xs muted mt-1">Your answers save automatically when you switch.</p>
+    </div>
+  );
+  const inner = wide ? { maxWidth: 720, margin: "0 auto" } : undefined;
+
   return (
-    <div className="flex flex-col h-full relative">
-      <TopBar title={`Home Practice ${meta.hp}`} onBack={onBack}
-        right={<button className="icon-btn" onClick={() => setInfo(true)} aria-label="Instructions"><Info size={24} /></button>} />
-      <div ref={ref} className="flex-1 overflow-y-auto px-5 py-5">
-        <h2 className="text-2xl font-bold">{meta.title}</h2>
-        {children}
-      </div>
-      <div className="lt px-3 pt-3 pb-3" style={{ background: "var(--card)" }}>
-        <div className="flex items-center justify-between">
-          <button className="btn btn-t" disabled={step === 0} onClick={() => onStep(step - 1)}><ChevronLeft size={20} />Previous</button>
-          {last
-            ? <button className="btn btn-p" onClick={onFinish}><Check size={18} />Complete entry</button>
-            : <button className="btn btn-p" onClick={() => onStep(step + 1)}>Next<ChevronRight size={20} /></button>}
-        </div>
-        <div className="flex items-center justify-between mt-2 gap-1">
-          <div style={{ width: 100, flex: "none" }}><SavedPill save={save} /></div>
-          <nav ref={navRef} className="flex gap-1 overflow-x-auto" style={{ scrollbarWidth: "none", maxWidth: 170 }} aria-label="Steps">
-            {labels.map((l, i) => (
-              <button key={i} onClick={() => onStep(i)} aria-current={i === step ? "step" : undefined}
-                aria-label={`Step ${l}${filled[i] ? ", answered" : ""}`}
-                className={`step flex-none ${square ? "sq" : ""} ${i === step ? "now" : filled[i] ? "done" : ""}`}>{l}</button>
-            ))}
-          </nav>
-          <div style={{ width: 70, flex: "none" }} className="flex justify-end">
-            <button className="btn btn-o btn-sm" onClick={onSave}>Save</button>
+    <div className="flex flex-col flex-1 h-full min-h-0 relative">
+      <TopBar title={`Home Practice ${meta.hp}`} onBack={onBack} backLabel="Save & exit"
+        right={<>
+          {!wide && <button className="icon-btn" onClick={() => setMenu(true)} aria-label="Workbook sections"><List size={24} /></button>}
+          <button className="icon-btn" onClick={() => setInfo(true)} aria-label="Instructions"><Info size={24} /></button>
+        </>} />
+      <div className="flex flex-1 min-h-0">
+        {wide && (
+          <aside className="flex-none overflow-y-auto p-4" style={{ width: 260, borderRight: "1px solid var(--line)", background: "var(--card)" }} aria-label="Workbook sections">
+            <p className="font-bold mb-3">Workbook sections</p>
+            {sectionList}
+          </aside>
+        )}
+        <div className="flex flex-col flex-1 min-w-0 min-h-0">
+          <div ref={ref} className="flex-1 overflow-y-auto px-5 py-5">
+            <div style={inner}>
+              <h2 className="text-2xl font-bold">{meta.title}</h2>
+              {children}
+            </div>
+          </div>
+          <div className="lt px-3 pt-3 pb-3" style={{ background: "var(--card)" }}>
+            <div style={inner}>
+              <div className="flex items-center justify-between">
+                <button className="btn btn-t" disabled={step === 0} onClick={() => onStep(step - 1)}><ChevronLeft size={20} />Previous</button>
+                {last
+                  ? <button className="btn btn-p" onClick={onFinish}><Check size={18} />Complete entry</button>
+                  : <button className="btn btn-p" onClick={() => onStep(step + 1)}>Next<ChevronRight size={20} /></button>}
+              </div>
+              <div className="flex items-center justify-between mt-2 gap-1">
+                <div style={{ width: 100, flex: "none" }}><SavedPill save={save} /></div>
+                <nav ref={navRef} className="flex gap-1 overflow-x-auto" style={{ scrollbarWidth: "none", maxWidth: wide ? 420 : 170 }} aria-label="Steps">
+                  {labels.map((l, i) => (
+                    <button key={i} onClick={() => onStep(i)} aria-current={i === step ? "step" : undefined}
+                      aria-label={`Step ${l}${filled[i] ? ", answered" : ""}`}
+                      className={`step flex-none ${square ? "sq" : ""} ${i === step ? "now" : filled[i] ? "done" : ""}`}>{l}</button>
+                  ))}
+                </nav>
+                <div style={{ width: 70, flex: "none" }} className="flex justify-end">
+                  <button className="btn btn-o btn-sm" onClick={onSave}>Save</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
+      {menu && <BottomSheet title="Workbook sections" onClose={() => setMenu(false)}>{sectionList}</BottomSheet>}
       {info && <BottomSheet title="Instructions" onClose={() => setInfo(false)}><p className="leading-relaxed">{HOW_TO[type]}</p></BottomSheet>}
     </div>
   );
@@ -641,13 +746,22 @@ function SmartBody({ entry, update, values }) {
         )}
         {st.k === "R" && values.length > 0 && (
           <div className="mt-4">
-            <p className="text-sm muted mb-2">Your values from Home Practice 1. Tap one to add it.</p>
+            <p className="text-sm muted mb-2">Which of your values from Home Practice 1 does this goal connect to? Tap to select or unselect.</p>
             <div className="flex flex-wrap gap-2">
-              {values.map((v) => <button key={v} className="chip" onClick={() => setG({ R: (g.R ? g.R.trim() + " " : "") + v + "." })}>+ {v}</button>)}
+              {values.map((v) => {
+                const on = (g.Rvals || []).includes(v);
+                return (
+                  <button key={v} aria-pressed={on} className={`chip ${on ? "on" : ""}`}
+                    onClick={() => setG({ Rvals: on ? g.Rvals.filter((x) => x !== v) : [...(g.Rvals || []), v] })}>
+                    {on ? <Check size={14} strokeWidth={3} /> : <Plus size={14} />}{v}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
-        <textarea className="field mt-3" value={g[st.k]} onChange={(e) => setG({ [st.k]: e.target.value })} placeholder={`Write your ${st.k} for Goal ${gi + 1}`} aria-label={`${st.word}, goal ${gi + 1}`} />
+        {st.k === "R" && values.length === 0 && <p className="text-sm muted mt-4">Tip: after you finish Home Practice 1, your values will show up here to pick from.</p>}
+        <textarea className="field mt-3" value={g[st.k]} onChange={(e) => setG({ [st.k]: e.target.value })} placeholder={st.k === "R" ? "Why does this goal matter to you?" : `Write your ${st.k} for Goal ${gi + 1}`} aria-label={`${st.word}, goal ${gi + 1}`} />
       </section>
     </>
   );
@@ -783,12 +897,12 @@ function EntryAnswers({ e }) {
   const none = <span className="muted">No answer yet</span>;
   if (e.type === "values") return <dl>{VALUE_STEPS.map((c) => { const v = [...(e.data.selected[c.key] || []), ...(e.data.other[c.key] ? [e.data.other[c.key]] : [])]; return <QA key={c.key} q={c.title}>{v.length ? v.join(", ") : none}</QA>; })}</dl>;
   if (e.type === "smart") {
-    const goals = e.data.goals.map((g, i) => [g, i]).filter(([g]) => SMART_STEPS.some((s) => g[s.k]) || g.name);
+    const goals = e.data.goals.map((g, i) => [g, i]).filter(([g]) => SMART_STEPS.some((s) => g[s.k]) || g.name || (g.Rvals || []).length);
     if (!goals.length) return <p className="py-3 muted">No goals written yet.</p>;
     return goals.map(([g, i]) => (
       <div key={i} className="mt-3">
         <p className="font-bold">Goal {i + 1}{g.name ? `: ${g.name}` : ""}</p>
-        <dl>{SMART_STEPS.map((s) => <QA key={s.k} q={`${s.k}  ${s.word}`}>{g[s.k] || none}</QA>)}</dl>
+        <dl>{SMART_STEPS.map((s) => { const v = s.k === "R" ? [(g.Rvals || []).length ? `Values: ${g.Rvals.join(", ")}` : "", g.R].filter(Boolean).join(". ") : g[s.k]; return <QA key={s.k} q={`${s.k}  ${s.word}`}>{v || none}</QA>; })}</dl>
       </div>
     ));
   }
@@ -1023,6 +1137,7 @@ function Placeholder({ title }) {
 /* ------------------------------------------------------------------ */
 export default function App() {
   const [role, setRole] = useState("patient");
+  const [device, setDevice] = useState("phone");
   const [screen, setScreen] = useState({ name: "home" });
   const [tScreen, setTScreen] = useState({ name: "tHome", pid: "p1" });
   const [entries, setEntries] = useState(SEED);
@@ -1030,7 +1145,6 @@ export default function App() {
   const [save, setSave] = useState({ state: "idle" });
   const [toast, setToast] = useState(null);
   const [notes, setNotes] = useState({});
-  const [device, setDevice] = useState("phone");
   const [tab, setTab] = useState({ pid: "p1", eid: null });
   const timer = useRef(null);
 
@@ -1057,57 +1171,93 @@ export default function App() {
     const e = entries.find((x) => x.id === id);
     setEntries((es) => es.map((x) => (x.id === id ? { ...x, status: "completed", updated: TODAY } : x)));
     setScreen({ name: "home" });
-    setToast(`${TYPE_META[e.type].title} completed`);
+    setToast(`${TYPE_META[e.type].title} completed. You earned a badge!`);
+  };
+  const goSettings = (from) => setScreen({ name: "settings", from });
+
+  const myValues = (() => {
+    const v = entries.filter((e) => e.type === "values").sort((a, b) => b.updated.localeCompare(a.updated))[0];
+    return v ? [...new Set(Object.values(v.data.selected).flat())] : [];
+  })();
+  const sections = WORKBOOK.filter((w) => w.type).map((w) => {
+    const es = entries.filter((e) => e.type === w.type);
+    const status = es.some((e) => e.status === "in_progress") ? "in_progress" : es.some((e) => e.status === "completed") ? "completed" : "none";
+    return { ...w, status };
+  });
+  const patients = [{ id: "p1", name: "Maria L.", week: 3, next: "Thu, Dec 10", entries }, ...OTHER_PATIENTS];
+  const isWorksheet = ["values", "smart", "thought"].includes(screen.name);
+  const wide = device !== "phone";
+
+  /* ---- patient ---- */
+  const renderSheet = (isWide) => {
+    const entry = entries.find((e) => e.id === screen.id);
+    if (!entry) return null;
+    const update = (fn) => updateEntry(entry.id, fn);
+    const onStep = (n) => updateEntry(entry.id, () => ({ step: n }));
+    let labels, filled, body, square = false;
+    if (entry.type === "values") {
+      labels = VALUE_STEPS.map((_, i) => String(i + 1));
+      filled = VALUE_STEPS.map((c) => (entry.data.selected[c.key] || []).length > 0 || !!entry.data.other[c.key]);
+      body = <ValuesBody entry={entry} update={update} />;
+    } else if (entry.type === "smart") {
+      labels = SMART_STEPS.map((s) => s.k); square = true;
+      const g = entry.data.goals[entry.data.goal];
+      filled = SMART_STEPS.map((s) => (s.k === "R" ? !!g.R.trim() || (g.Rvals || []).length > 0 : !!g[s.k].trim()));
+      body = <SmartBody entry={entry} update={update} values={myValues} />;
+    } else {
+      const d = entry.data;
+      labels = ["1", "2", "3", "4"];
+      filled = [!!d.situation.trim(), !!d.thought.trim(), d.feelings.length > 0 || !!d.feelingNote.trim(), d.patterns.length > 0];
+      body = <ThoughtBody key={entry.id} entry={entry} update={update} />;
+    }
+    return (
+      <Sheet type={entry.type} labels={labels} square={square} filled={filled} step={entry.step} onStep={onStep}
+        onBack={() => { markSaved(); setScreen({ name: "home" }); }} onFinish={() => finish(entry.id)} onSave={markSaved} save={save}
+        wide={isWide} sections={sections} onSection={openWorksheet}>
+        {body}
+      </Sheet>
+    );
   };
 
-  const myValues = (() => { const v = entries.filter((e) => e.type === "values").sort((a, b) => b.updated.localeCompare(a.updated))[0]; return v ? Object.values(v.data.selected).flat() : []; })();
-  const patients = [{ id: "p1", name: "Maria L.", week: 3, next: "Thu, Dec 3", entries }, ...OTHER_PATIENTS];
+  const renderScreen = () => {
+    if (screen.name === "settings") return <SettingsScreen settings={settings} setSettings={setSettings} back={() => setScreen({ name: screen.from || "home" })} />;
+    return (
+      <>
+        {screen.name === "home" && <Dashboard entries={entries} openEntry={openEntry} openWorksheet={openWorksheet} openSettings={() => goSettings("home")} go={(n) => setScreen({ name: n })} settings={settings} />}
+        {screen.name === "workbook" && <WorkbookScreen entries={entries} openWorksheet={openWorksheet} />}
+        {screen.name === "history" && <HistoryScreen entries={entries} openEntry={openEntry} />}
+        {screen.name === "profile" && <ProfileScreen go={(n) => (n === "settings" ? goSettings("profile") : setScreen({ name: n }))} settings={settings} />}
+      </>
+    );
+  };
 
-  const renderPatient = () => {
-    if (["values", "smart", "thought"].includes(screen.name)) {
-      const entry = entries.find((e) => e.id === screen.id);
-      if (!entry) return null;
-      const update = (fn) => updateEntry(entry.id, fn);
-      const onStep = (n) => updateEntry(entry.id, () => ({ step: n }));
-      let labels, filled, body, square = false;
-      if (entry.type === "values") {
-        labels = VALUE_STEPS.map((_, i) => String(i + 1));
-        filled = VALUE_STEPS.map((c) => (entry.data.selected[c.key] || []).length > 0 || !!entry.data.other[c.key]);
-        body = <ValuesBody entry={entry} update={update} />;
-      } else if (entry.type === "smart") {
-        labels = SMART_STEPS.map((s) => s.k); square = true;
-        const g = entry.data.goals[entry.data.goal];
-        filled = SMART_STEPS.map((s) => !!g[s.k].trim());
-        body = <SmartBody entry={entry} update={update} values={myValues} />;
-      } else {
-        const d = entry.data;
-        labels = ["1", "2", "3", "4"];
-        filled = [!!d.situation.trim(), !!d.thought.trim(), d.feelings.length > 0 || !!d.feelingNote.trim(), d.patterns.length > 0];
-        body = <ThoughtBody key={entry.id} entry={entry} update={update} />;
-      }
-      return (
-        <Sheet type={entry.type} labels={labels} square={square} filled={filled} step={entry.step} onStep={onStep}
-          onBack={() => setScreen({ name: "home" })} onFinish={() => finish(entry.id)} onSave={markSaved} save={save}>
-          {body}
-        </Sheet>
-      );
-    }
-    if (screen.name === "settings") return <div className="h-full overflow-y-auto"><SettingsScreen settings={settings} setSettings={setSettings} back={() => setScreen({ name: "home" })} /></div>;
-    const tabs = [["home", Home, "Home"], ["workbook", BookOpen, "Workbook"], ["history", Clock, "History"], ["profile", User, "Profile"]];
+  const patientTabs = [["home", Home, "Home"], ["workbook", BookOpen, "Workbook"], ["history", Clock, "History"], ["profile", User, "Profile"]];
+
+  const renderPatientPhone = () => {
+    if (isWorksheet) return renderSheet(false);
+    if (screen.name === "settings") return <div className="h-full overflow-y-auto">{renderScreen()}</div>;
     return (
       <div className="flex flex-col h-full">
-        <div className="flex-1 overflow-y-auto">
-          {screen.name === "home" && <Dashboard entries={entries} openEntry={openEntry} openSettings={() => setScreen({ name: "settings" })} go={(n) => setScreen({ name: n })} />}
-          {screen.name === "workbook" && <WorkbookScreen entries={entries} openWorksheet={openWorksheet} />}
-          {screen.name === "history" && <HistoryScreen entries={entries} openEntry={openEntry} />}
-          {screen.name === "profile" && <ProfileScreen />}
-        </div>
-        <TabBar tabs={tabs} current={screen.name} go={(k) => setScreen({ name: k })} />
+        <div className="flex-1 overflow-y-auto">{renderScreen()}</div>
+        <TabBar tabs={patientTabs} current={screen.name} go={(k) => setScreen({ name: k })} />
       </div>
     );
   };
 
-  const renderTherapist = () => {
+  const renderPatientWide = () => (
+    <div className="flex flex-1 h-full min-h-0">
+      <SideRail items={patientTabs} current={isWorksheet ? "workbook" : screen.name === "settings" ? "settings" : screen.name}
+        go={(k) => (k === "settings" ? goSettings("home") : setScreen({ name: k }))} />
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+        {isWorksheet
+          ? renderSheet(true)
+          : <div className="flex-1 overflow-y-auto"><div style={{ maxWidth: 760, margin: "0 auto" }}>{renderScreen()}</div></div>}
+      </div>
+    </div>
+  );
+
+  /* ---- therapist phone ---- */
+  const renderTherapistPhone = () => {
     if (tScreen.name === "settings") return <div className="h-full overflow-y-auto"><SettingsScreen settings={settings} setSettings={setSettings} back={() => setTScreen({ name: "tHome", pid: tScreen.pid })} /></div>;
     const patient = patients.find((p) => p.id === tScreen.pid);
     if (tScreen.name === "tEntry" && patient) {
@@ -1134,37 +1284,53 @@ export default function App() {
     );
   };
 
-  const isTablet = role === "therapist" && device === "tablet";
-  const note = isTablet ? null : NOTES[role === "patient" ? screen.name : tScreen.name];
+  const content = role === "patient"
+    ? (wide ? renderPatientWide() : renderPatientPhone())
+    : (wide
+      ? <TherapistTablet patients={patients} pid={tab.pid} setPid={(pid) => setTab({ pid, eid: null })} eid={tab.eid} setEid={(eid) => setTab((t) => ({ ...t, eid }))}
+          notes={notes} setNotes={setNotes} settings={settings} setSettings={setSettings} />
+      : renderTherapistPhone());
+
+  const FRAME = { phone: { maxWidth: 400, height: 800, radius: 28 }, tablet: { maxWidth: 1024, height: 740, radius: 28 }, desktop: { maxWidth: 1240, height: 760, radius: 12 } }[device];
+  const note = wide ? null : NOTES[role === "patient" ? (screen.name === "settings" ? "settings" : screen.name) : tScreen.name];
 
   return (
     <div className={`cares min-h-screen w-full ${settings.contrast ? "hc" : ""}`}>
       <style>{CSS}</style>
-      <div className="mx-auto px-4 py-6 flex flex-col lg:flex-row gap-8 items-center lg:items-start justify-center" style={{ maxWidth: isTablet ? 1140 : 980 }}>
-        <div className="w-full flex flex-col items-center gap-3" style={{ maxWidth: isTablet ? 1100 : 400 }}>
+      <div className="mx-auto px-4 py-6 flex flex-col lg:flex-row gap-8 items-center lg:items-start justify-center" style={{ maxWidth: wide ? 1290 : 980 }}>
+        <div className="w-full flex flex-col items-center gap-3" style={{ maxWidth: FRAME.maxWidth }}>
           <div className="w-full flex flex-col gap-2" style={{ maxWidth: 400 }}>
+            <p className="text-center"><span className="pill sage pc">Prototype 2</span></p>
             <div className="card rounded-xl p-1 grid grid-cols-2 w-full" role="group" aria-label="Choose a view">
               {[["patient", "Patient view"], ["therapist", "Therapist view"]].map(([k, l]) => (
                 <button key={k} aria-pressed={role === k} onClick={() => setRole(k)} className={`btn ${role === k ? "btn-p" : "btn-t"}`} style={{ minHeight: 40 }}>{l}</button>
               ))}
             </div>
-            {role === "therapist" && (
-              <div className="card rounded-xl p-1 grid grid-cols-2 w-full" role="group" aria-label="Choose a device">
-                {[["phone", "Phone"], ["tablet", "Tablet"]].map(([k, l]) => (
-                  <button key={k} aria-pressed={device === k} onClick={() => setDevice(k)} className={`btn btn-sm ${device === k ? "btn-o" : "btn-t"}`} style={{ minHeight: 36 }}>{l}</button>
-                ))}
+            <div className="card rounded-xl p-1 grid grid-cols-3 w-full" role="group" aria-label="Choose a device">
+              {[["phone", "Phone", Smartphone], ["tablet", "Tablet", TabletIcon], ["desktop", "Computer", Monitor]].map(([k, l, I]) => (
+                <button key={k} aria-pressed={device === k} onClick={() => setDevice(k)} className={`btn btn-sm ${device === k ? "btn-o" : "btn-t"}`} style={{ minHeight: 36 }}>
+                  <I size={16} aria-hidden="true" />{l}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="bg overflow-hidden relative w-full flex flex-col"
+            style={{ height: FRAME.height, maxWidth: FRAME.maxWidth, borderRadius: FRAME.radius, border: "1px solid var(--line)", boxShadow: "0 12px 40px rgba(32,52,49,.12)" }}>
+            {device === "desktop" && (
+              <div className="flex items-center gap-2 px-4 flex-none" style={{ height: 40, background: "#E3E8E4", borderBottom: "1px solid var(--line)" }} aria-hidden="true">
+                <span className="w-3 h-3 rounded-full" style={{ background: "#E8A9A0" }} />
+                <span className="w-3 h-3 rounded-full" style={{ background: "#F1DDA6" }} />
+                <span className="w-3 h-3 rounded-full" style={{ background: "#BCDCCB" }} />
+                <span className="text-xs muted rounded-md px-3 py-1 ml-3" style={{ background: "var(--card)" }}>cares-workbook</span>
               </div>
             )}
-          </div>
-          <div className="bg rounded-3xl overflow-hidden relative w-full flex flex-col" style={{ height: isTablet ? 740 : 800, maxWidth: isTablet ? 1100 : 400, border: "1px solid var(--line)", boxShadow: "0 12px 40px rgba(32,52,49,.12)" }}>
-            {isTablet
-              ? <TherapistTablet patients={patients} pid={tab.pid} setPid={(pid) => setTab({ pid, eid: null })} eid={tab.eid} setEid={(eid) => setTab((t) => ({ ...t, eid }))}
-                  notes={notes} setNotes={setNotes} settings={settings} setSettings={setSettings} />
-              : role === "patient" ? renderPatient() : renderTherapist()}
+            <div className="flex-1 min-h-0 flex flex-col">{content}</div>
             {toast && role === "patient" && (
               <div className="rise absolute rounded-xl px-4 py-3 flex items-center gap-2 font-bold" role="status"
-                style={{ left: 16, right: 16, bottom: 88, background: "var(--primary)", color: "#fff" }}>
-                <Check size={18} strokeWidth={3} />{toast}
+                style={wide
+                  ? { right: 24, bottom: 24, width: 380, background: "var(--primary)", color: "#fff" }
+                  : { left: 16, right: 16, bottom: 88, background: "var(--primary)", color: "#fff" }}>
+                <Award size={18} />{toast}
               </div>
             )}
           </div>
@@ -1178,6 +1344,23 @@ export default function App() {
         )}
       </div>
     </div>
+  );
+}
+
+function SideRail({ items, current, go }) {
+  const all = [...items, ["settings", Settings, "Settings"]];
+  const Item = ([k, I, l]) => (
+    <button key={k} onClick={() => go(k)} aria-current={current === k ? "page" : undefined} className={`nav ${current === k ? "on" : ""}`} style={{ width: 76 }}>
+      <span className="ico"><I size={22} aria-hidden="true" /></span><span className="text-xs">{l}</span>
+    </button>
+  );
+  return (
+    <nav className="flex flex-col items-center gap-1 py-4 flex-none" style={{ width: 88, background: "var(--card)", borderRight: "1px solid var(--line)" }} aria-label="Main">
+      <p className="font-bold pc mb-4">CARES</p>
+      {all.slice(0, -1).map(Item)}
+      <div className="flex-1" />
+      {Item(all[all.length - 1])}
+    </nav>
   );
 }
 
